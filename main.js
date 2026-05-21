@@ -131,10 +131,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const docRef = getSettingsDocRef();
     if (!docRef) throw new Error('Firebase is not configured.');
     const user = firebaseApi.auth?.currentUser;
-    if (!user) throw new Error('Please sign in as admin before saving site settings.');
-    if (user.email?.toLowerCase() !== 'admin@bethel.com') {
-      throw new Error('Only the admin account can save site settings.');
-    }
+    if (!user) throw new Error('Please sign in before saving site settings.');
     await docRef.set({
       ...settings,
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
