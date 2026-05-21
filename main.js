@@ -65,6 +65,47 @@ document.addEventListener('DOMContentLoaded', () => {
     return date.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   };
 
+  const firebaseErrorMap = {
+    'auth/invalid-email': 'Please enter a valid email address.',
+    'auth/user-not-found': 'No account found with that email.',
+    'auth/wrong-password': 'The password is incorrect. Please try again.',
+    'auth/network-request-failed': 'Network error. Check your connection and try again.',
+    'auth/requires-recent-login': 'Please sign in again to continue.',
+    'auth/email-already-in-use': 'That email is already in use. Try another one.',
+    'auth/too-many-requests': 'Too many attempts. Please wait a moment and try again.',
+    'permission-denied': 'Access denied. Check your Firebase rules or login permissions.',
+    'unavailable': 'Firebase is temporarily unavailable. Please try again later.',
+    'unauthenticated': 'Please log in and try again.',
+    'internal-error': 'A server error occurred. Please try again later.'
+  };
+
+  const getFirebaseErrorMessage = (error) => {
+    if (!error) return 'Something went wrong. Please try again.';
+    const code = typeof error === 'object' ? error.code || '' : '';
+    const message = typeof error === 'object' ? error.message || String(error) : String(error);
+    if (code && firebaseErrorMap[code]) return firebaseErrorMap[code];
+    if (/network-request-failed/i.test(message)) return firebaseErrorMap['auth/network-request-failed'];
+    if (/permission-denied/i.test(message)) return firebaseErrorMap['permission-denied'];
+    if (/Firebase SDK did not load/i.test(message)) return 'Firebase did not load. Check your internet connection and page scripts.';
+    if (/Firebase initialization failed/i.test(message)) return 'Firebase initialization failed. Check your project configuration.';
+    return message || 'Something went wrong. Please try again.';
+  };
+
+  const showFormError = (text) => {
+    const errorEl = document.getElementById('form-error');
+    if (!errorEl) return;
+    errorEl.textContent = text || '';
+    errorEl.style.display = text ? 'block' : 'none';
+  };
+
+  const clearFormError = () => showFormError('');
+
+  const setDashboardMessage = (element, message) => {
+    if (!element) return;
+    element.textContent = message || '';
+    element.classList.toggle('error', Boolean(message));
+  };
+
   const applySiteSettings = (settings) => {
     if (settings.email) {
       const normalizedEmail = settings.email.toLowerCase();
@@ -238,6 +279,7 @@ document.addEventListener('DOMContentLoaded', () => {
         el.textContent = '';
         el.classList.remove('visible');
       });
+      clearFormError();
 
       // Validate
       let valid = true;
@@ -317,7 +359,7 @@ document.addEventListener('DOMContentLoaded', () => {
         window.scrollTo({ top: successEl?.offsetTop - 100 || 0, behavior: 'smooth' });
       } catch (err) {
         console.error(err);
-        alert(err.message || 'Something went wrong. Please try again.');
+        showFormError(getFirebaseErrorMessage(err));
         if (submitBtn) submitBtn.disabled = false;
         if (btnText) btnText.style.display = 'inline';
         if (btnLoader) btnLoader.style.display = 'none';
@@ -457,7 +499,8 @@ document.addEventListener('DOMContentLoaded', () => {
         renderBookings(bookings);
       }, (error) => {
         console.error(error);
-        bookingsTableBody.innerHTML = '<tr><td colspan="9">Unable to load bookings. Check Firebase rules and configuration.</td></tr>';
+        const message = getFirebaseErrorMessage(error);
+        bookingsTableBody.innerHTML = `<tr><td colspan="9">${escapeHtml(message)}</td></tr>`;
       });
   };
   const showDashboardApp = (user) => {
@@ -503,7 +546,7 @@ document.addEventListener('DOMContentLoaded', () => {
         await firebaseApi.auth.signInWithEmailAndPassword(email, password);
         if (dashboardLoginMsg) dashboardLoginMsg.textContent = '';
       } catch (error) {
-        if (dashboardLoginMsg) dashboardLoginMsg.textContent = error.message || 'Invalid login credentials.';
+        if (dashboardLoginMsg) setDashboardMessage(dashboardLoginMsg, getFirebaseErrorMessage(error));
       }
     });
   }
@@ -552,7 +595,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (dashboardConfirmPassword) dashboardConfirmPassword.value = '';
         if (dashboardAccountMsg) dashboardAccountMsg.textContent = 'Dashboard login credentials updated.';
       } catch (error) {
-        if (dashboardAccountMsg) dashboardAccountMsg.textContent = error.message || 'Could not update credentials.';
+        if (dashboardAccountMsg) setDashboardMessage(dashboardAccountMsg, getFirebaseErrorMessage(error));
       }
     });
   }
@@ -571,7 +614,7 @@ document.addEventListener('DOMContentLoaded', () => {
           updatedAt: firebase.firestore.FieldValue.serverTimestamp()
         });
       } catch (error) {
-        alert(error.message || 'Could not update booking status.');
+        alert(getFirebaseErrorMessage(error));
       }
     });
 
@@ -585,7 +628,7 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         await firebaseApi.db.collection('bookings').doc(bookingId).delete();
       } catch (error) {
-        alert(error.message || 'Could not delete booking.');
+        alert(getFirebaseErrorMessage(error));
       }
     });
   }
