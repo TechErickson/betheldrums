@@ -4,6 +4,8 @@
 
 document.addEventListener('DOMContentLoaded', () => {
   const SETTINGS_KEY = 'bethelSiteSettings';
+  const SETTINGS_COLLECTION = 'siteSettings';
+  const SETTINGS_DOC_ID = 'default';
 
   const currentPage = window.location.pathname.split('/').pop() || 'index.html';
 
@@ -100,10 +102,45 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const clearFormError = () => showFormError('');
 
-  const setDashboardMessage = (element, message) => {
+  const setDashboardMessage = (element, message, isError = false) => {
     if (!element) return;
     element.textContent = message || '';
-    element.classList.toggle('error', Boolean(message));
+    element.classList.toggle('error', Boolean(message) && isError);
+  };
+
+  let syncDashboardSettings = null;
+
+  const getSettingsDocRef = () => {
+    if (!firebaseApi.ready || !firebaseApi.db) return null;
+    return firebaseApi.db.collection(SETTINGS_COLLECTION).doc(SETTINGS_DOC_ID);
+  };
+
+  const loadSiteSettingsFromFirebase = async () => {
+    const docRef = getSettingsDocRef();
+    if (!docRef) return null;
+    try {
+      const snapshot = await docRef.get();
+      return snapshot.exists ? snapshot.data() : null;
+    } catch (error) {
+      console.error('Failed to load site settings from Firebase:', error);
+      return null;
+    }
+  };
+
+  const saveSiteSettingsToFirebase = async (settings) => {
+    const docRef = getSettingsDocRef();
+    if (!docRef) throw new Error('Firebase is not configured.');
+    await docRef.set({
+      ...settings,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+  };
+
+  const mergeSavedSettings = (settings) => {
+    if (!settings || typeof settings !== 'object') return;
+    savedSettings = { ...savedSettings, ...settings };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(savedSettings));
+    applySiteSettings(savedSettings);
   };
 
   const applySiteSettings = (settings) => {
@@ -175,6 +212,13 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
   applySiteSettings(savedSettings);
+
+  if (firebaseApi.ready && firebaseApi.db) {
+    loadSiteSettingsFromFirebase().then((firebaseSettings) => {
+      if (firebaseSettings) mergeSavedSettings(firebaseSettings);
+    });
+  }
+
   const portfolioCta = document.getElementById('portfolioCta');
   if (portfolioCta) {
     portfolioCta.addEventListener('click', (event) => {
@@ -508,6 +552,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (dashboardApp) dashboardApp.style.display = 'grid';
     if (dashboardAccountEmail) dashboardAccountEmail.value = user?.email || '';
     loadBookings();
+    if (typeof syncDashboardSettings === 'function') syncDashboardSettings();
   };
   const showDashboardLogin = (message = '') => {
     if (unsubscribeBookings) {
@@ -546,7 +591,7 @@ document.addEventListener('DOMContentLoaded', () => {
         await firebaseApi.auth.signInWithEmailAndPassword(email, password);
         if (dashboardLoginMsg) dashboardLoginMsg.textContent = '';
       } catch (error) {
-        if (dashboardLoginMsg) setDashboardMessage(dashboardLoginMsg, getFirebaseErrorMessage(error));
+        if (dashboardLoginMsg) setDashboardMessage(dashboardLoginMsg, getFirebaseErrorMessage(error), true);
       }
     });
   }
@@ -595,7 +640,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (dashboardConfirmPassword) dashboardConfirmPassword.value = '';
         if (dashboardAccountMsg) dashboardAccountMsg.textContent = 'Dashboard login credentials updated.';
       } catch (error) {
-        if (dashboardAccountMsg) setDashboardMessage(dashboardAccountMsg, getFirebaseErrorMessage(error));
+        if (dashboardAccountMsg) setDashboardMessage(dashboardAccountMsg, getFirebaseErrorMessage(error), true);
       }
     });
   }
@@ -670,7 +715,36 @@ document.addEventListener('DOMContentLoaded', () => {
         : 'No uploaded videos saved yet.';
     };
 
-    if (sitePhone) sitePhone.value = savedSettings.phone || '+254 700 000 000';
+    const populateDashboardSettingsForm = (settings) => {
+      if (sitePhone) sitePhone.value = settings.phone || '+254 700 000 000';
+      if (siteWhatsapp) siteWhatsapp.value = settings.whatsapp || '254700000000';
+      if (siteEmail) siteEmail.value = settings.email || 'betheldrums01@gmail.com';
+      if (facebookLink) facebookLink.value = settings.facebook || 'https://facebook.com';
+      if (linkedinLink) linkedinLink.value = settings.linkedin || 'https://linkedin.com';
+      if (instagramLink) instagramLink.value = settings.instagram || 'https://instagram.com/bethel.drums';
+      if (homeTagline) homeTagline.value = settings.homeTagline || '';
+      if (portfolioLink) portfolioLink.value = settings.portfolioLink || '';
+      if (aboutText) aboutText.value = settings.aboutText || '';
+      if (aboutVideosField) aboutVideosField.value = parseLines(settings.aboutVideos).join('\n');
+      if (galleryImagesField) {
+        galleryImagesField.value = parseGalleryImages(settings.galleryImages).join('\n');
+      }
+    };
+
+    syncDashboardSettings = async () => {
+      if (!firebaseApi.ready || !firebaseApi.db) return;
+      const firebaseSettings = await loadSiteSettingsFromFirebase();
+      if (!firebaseSettings) return;
+      savedSettings = { ...savedSettings, ...firebaseSettings };
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(savedSettings));
+      storedGalleryUploads = parseGalleryImages(savedSettings.galleryUploads);
+      storedVideoUploads = parseLines(savedSettings.aboutVideoUploads);
+      populateDashboardSettingsForm(savedSettings);
+      renderUploadInfo();
+      renderVideoUploadInfo();
+    };
+
+    populateDashboardSettingsForm(savedSettings);
     if (siteWhatsapp) siteWhatsapp.value = savedSettings.whatsapp || '254700000000';
     if (siteEmail) siteEmail.value = savedSettings.email || 'betheldrums01@gmail.com';
     if (facebookLink) facebookLink.value = savedSettings.facebook || 'https://facebook.com';
@@ -685,6 +759,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     renderUploadInfo();
     renderVideoUploadInfo();
+    syncDashboardSettings();
 
     if (clearGalleryUploads) {
       clearGalleryUploads.addEventListener('click', () => {
@@ -733,6 +808,17 @@ document.addEventListener('DOMContentLoaded', () => {
         galleryImages: parseGalleryImages(galleryImagesField?.value || ''),
         galleryUploads: [...storedGalleryUploads, ...newUploadedFiles]
       };
+      try {
+        if (firebaseApi.ready && firebaseApi.db) {
+          await saveSiteSettingsToFirebase(payload);
+          if (saveMsg) setDashboardMessage(saveMsg, 'Saved to Firebase. Open Home or About page to confirm updates.');
+        } else {
+          if (saveMsg) setDashboardMessage(saveMsg, 'Saved locally; Firebase unavailable.', false);
+        }
+      } catch (error) {
+        if (saveMsg) setDashboardMessage(saveMsg, getFirebaseErrorMessage(error), true);
+      }
+
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
       savedSettings = payload;
       applySiteSettings(savedSettings);
@@ -742,7 +828,6 @@ document.addEventListener('DOMContentLoaded', () => {
       if (aboutVideoUploadFiles) aboutVideoUploadFiles.value = '';
       renderUploadInfo();
       renderVideoUploadInfo();
-      if (saveMsg) saveMsg.textContent = 'Saved. Open Home or About page to confirm updates.';
     });
   }
 
