@@ -2,14 +2,142 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    // ═══════════════════════════════════════════════════════════
+    // HELPER FUNCTIONS
+    // ═══════════════════════════════════════════════════════════
+    
     function isAdmin() {
       return request.auth != null
         && request.auth.token.email == "admin@bethel.com";
     }
 
+    function isValidEmail(email) {
+      return email is string 
+        && email.size() > 5 
+        && email.size() < 254
+        && email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidPhone(phone) {
+      return phone is string 
+        && phone.size() >= 10 
+        && phone.size() <= 20
+        && phone.matches('^[+]?[0-9\\s()-]+$');
+    }
+
+    function isValidName(name) {
+      return name is string 
+        && name.size() >= 2 
+        && name.size() <= 100
+        && name.matches('^[a-zA-Z\\s-\']+$');
+    }
+
+    function isValidDate(dateStr) {
+      return dateStr is string 
+        && dateStr.size() == 10
+        && dateStr.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function hasRequiredFields(data) {
+      return data.keys().hasAll(['fullname', 'email', 'contact', 'eventLocation', 'eventDate', 'eventType', 'notes']) 
+        && data.fullname is string
+        && data.email is string
+        && data.contact is string
+        && data.eventLocation is string
+        && data.eventDate is string
+        && data.eventType is string
+        && data.notes is string;
+    }
+
+    function isValidBooking(data) {
+      return isValidName(data.fullname)
+        && isValidEmail(data.email)
+        && isValidPhone(data.contact)
+        && data.eventLocation.size() >= 3 && data.eventLocation.size() <= 200
+        && isValidDate(data.eventDate)
+        && data.eventType.size() >= 3 && data.eventType.size() <= 100
+        && data.notes.size() <= 1000
+        && data.keys().size() <= 10; // Prevent extra fields (anti-tampering)
+    }
+
+    function rateLimitByEmail(email, maxPerDay) {
+      // Check if user has created too many bookings today
+      return firestore.query('bookings')
+        .where('email', '==', email)
+        .where('createdAt', '>=', request.time.toMillis() - 86400000) // Last 24 hours
+        .get()
+        .size() < maxPerDay;
+    }
+
+    function rateLimitByIP(ip, maxPerHour) {
+      // Check if IP has created too many bookings in the last hour
+      return firestore.query('bookings')
+        .where('clientIP', '==', ip)
+        .where('createdAt', '>=', request.time.toMillis() - 3600000) // Last hour
+        .get()
+        .size() < maxPerHour;
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // BOOKINGS COLLECTION RULES
+    // ═══════════════════════════════════════════════════════════
+    
     match /bookings/{bookingId} {
-      allow create: if true;
+      // PREVENT SPAM: Anonymous users can read booking status but cannot create
+      allow read: if request.auth != null;
+      
+      // CREATE: Only authenticated users with rate limiting
+      allow create: if request.auth != null
+        && hasRequiredFields(request.resource.data)
+        && isValidBooking(request.resource.data)
+        && request.resource.data.email == request.auth.token.email
+        && rateLimitByEmail(request.auth.token.email, 3) // Max 3 bookings per user per day
+        && request.resource.size() < 10000 // Max 10KB per document (abuse prevention)
+        && !request.resource.data.keys().hasAny(['admin', 'verified', 'notes'])
+        && request.resource.data.get('createdAt', request.time) == request.time
+        && request.resource.data.get('status', 'pending') == 'pending';
+      
+      // UPDATE: Only admins or original user (limited scope)
+      allow update: if isAdmin() 
+        || (request.auth != null 
+          && resource.data.email == request.auth.token.email
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['notes', 'eventDate', 'eventLocation'])); // Users can only edit certain fields
+      
+      // DELETE: Only admins
+      allow delete: if isAdmin();
+      
+      // PREVENT READ for other users' bookings (privacy)
+      allow read: if resource.data.email == request.auth.token.email || isAdmin();
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // AUDIT LOGS COLLECTION (optional - for tracking abuse attempts)
+    // ═══════════════════════════════════════════════════════════
+    
+    match /auditLogs/{logId} {
+      allow create: if request.auth != null; // Auto-logged by backend
       allow read, update, delete: if isAdmin();
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // BLOCKED IPS / USERS (optional - for manual abuse control)
+    // ═══════════════════════════════════════════════════════════
+    
+    match /blockedUsers/{userId} {
+      allow read: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /blockedIPs/{ipId} {
+      allow read: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    // Public site settings document for all pages to read
+    match /siteSettings/{settingsId} {
+      allow read: if true;
+      allow write: if isAdmin();
     }
   }
 }

@@ -130,6 +130,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const saveSiteSettingsToFirebase = async (settings) => {
     const docRef = getSettingsDocRef();
     if (!docRef) throw new Error('Firebase is not configured.');
+    const user = firebaseApi.auth?.currentUser;
+    if (!user) throw new Error('Please sign in as admin before saving site settings.');
+    if (user.email?.toLowerCase() !== 'admin@bethel.com') {
+      throw new Error('Only the admin account can save site settings.');
+    }
     await docRef.set({
       ...settings,
       updatedAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -817,6 +822,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       } catch (error) {
         if (saveMsg) setDashboardMessage(saveMsg, getFirebaseErrorMessage(error), true);
+        console.error('Site settings save failed:', error);
       }
 
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
